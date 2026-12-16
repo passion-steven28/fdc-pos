@@ -289,6 +289,38 @@ simulator(
 );
 
 simulator(
+	"a sale that finishes after a mid-flow reconnect keeps its completion timestamp",
+	async () => {
+		const { command, runtime, pump, rows, close } = await fixture();
+		try {
+			await command("lift 1 2");
+			await until(() => !!pump()?.active?.operationId, "initial authorisation");
+			const operation = pump()?.active?.operationId;
+			await command("flow 1 2.000");
+			await runtime.stop();
+			runtime.start();
+			await until(
+				() =>
+					pump()?.active?.operationId === operation &&
+					pump()?.active?.volumeMl === 2000,
+				"matching active operation after reconnect",
+			);
+			await command("down 1");
+			await until(
+				async () => !!(await rows())[0]?.cleared,
+				"live completion after reconnect",
+			);
+			expect(await rows()).toMatchObject([
+				{ id: operation, estimated: false, volumeMl: 2000 },
+			]);
+		} finally {
+			await close();
+		}
+	},
+	30000,
+);
+
+simulator(
 	"parallel lifts, rejected stale control and recovery across a dropped session",
 	async () => {
 		const { api, command, pump, rows, runtime, close } = await fixture();

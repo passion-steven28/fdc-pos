@@ -50,7 +50,11 @@ export async function reconcile(ctx: StationContext, pump: Pump) {
 		const current = open.find(
 			(row) => row.token === live?.token && row.nozzle === live.nozzle,
 		);
-		if (next.active && current) next.active.operationId = current.id;
+		if (next.active && current && valid()) {
+			next.active.operationId = current.id;
+			// A verified in-progress sale can still deliver its original completion event.
+			ctx.issued.set(id, current.token);
+		}
 		if (live && !current) hold = "Unrecognised active operation";
 
 		for (const sale of pending) {
