@@ -8,7 +8,12 @@ export type StationContext = {
 	sender: string;
 	connected: () => boolean;
 	write: <T>(run: () => Promise<T>) => Promise<T>;
-	completed: Map<string, number>;
+	issued: Map<string, string>;
+	version: (id: string) => number;
+	observe: (
+		token: string,
+		timestamp?: number,
+	) => { observedAt: number; estimated: boolean };
 	// Failed attempts require a new nozzle lift even if the controller re-emits CALLING.
 	waitForIdle: Set<string>;
 };

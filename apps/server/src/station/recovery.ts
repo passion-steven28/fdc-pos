@@ -8,43 +8,16 @@ import { capture } from "./sale-capture";
 export async function reconcile(ctx: StationContext, pump: Pump) {
 	const { devices, repo, write } = ctx;
 	const id = pump.id;
+	const version = ctx.version(id);
+	const valid = () => ctx.connected() && version === ctx.version(id);
 	const mode = await devices.mode(id);
 	const status = await devices.state(id);
 	const live = await devices.current(id);
 	const pending = await devices.outstanding(id);
+	// Remember the first scan even if storage fails before we can identify the intent.
+	for (const sale of pending) if (sale.token) ctx.observe(sale.token);
 	const previous = pump.hold;
 	let hold: string | null = null;
-	const open = await repo.open(id);
-
-	if (status.state === "FDC_READY") ctx.waitForIdle.delete(id);
-	const current = open.find(
-		(row) => row.token === live?.token && row.nozzle === live.nozzle,
-	);
-	if (live && !current) hold = "Unrecognised active operation";
-
-	for (const sale of pending) {
-		const reason = await capture(ctx, id, sale);
-		if (reason) hold = reason;
-	}
-	for (const saved of await repo.pending(id)) {
-		if (!pending.some((s) => s.token === saved.token))
-			await write(() => repo.cleared(saved.id));
-	}
-	for (const attempt of open) {
-		if (
-			attempt.token === live?.token ||
-			pending.some((s) => s.token === attempt.token)
-		)
-			continue;
-		if (status.state === "FDC_READY" || status.state === "FDC_CALLING") {
-			await write(() =>
-				repo.log("unresolved", id, "No matching controller transaction"),
-			);
-			await write(() => repo.abandon(attempt.id));
-			if (status.state === "FDC_CALLING") ctx.waitForIdle.add(id);
-		}
-	}
-	if (!ctx.connected()) return;
 	const next: Pump = {
 		...pump,
 		mode,
@@ -60,7 +33,7 @@ export async function reconcile(ctx: StationContext, pump: Pump) {
 		}),
 		active: live
 			? {
-					operationId: current?.id ?? null,
+					operationId: null,
 					nozzle: live.nozzle,
 					amountMinor: live.amountMinor,
 					volumeMl: live.volumeMl,
@@ -68,14 +41,55 @@ export async function reconcile(ctx: StationContext, pump: Pump) {
 				}
 			: null,
 	};
-	if (status.state === "FDC_CALLING" && !hold && !live) {
-		if (status.reservation) next.hold = "Reserved";
-		else if (ctx.waitForIdle.has(id)) next.hold = "Return nozzle before retry";
-		else if (!ctx.state.live.storageReady) next.hold = "Storage unavailable";
-		else next.hold = await authorise(ctx, next);
+
+	if (!valid()) return false;
+	try {
+		const open = await write(() => repo.open(id));
+
+		if (status.state === "FDC_READY") ctx.waitForIdle.delete(id);
+		const current = open.find(
+			(row) => row.token === live?.token && row.nozzle === live.nozzle,
+		);
+		if (next.active && current) next.active.operationId = current.id;
+		if (live && !current) hold = "Unrecognised active operation";
+
+		for (const sale of pending) {
+			const reason = await capture(ctx, id, sale);
+			if (reason) hold = reason;
+		}
+		for (const saved of await write(() => repo.pending(id))) {
+			if (!pending.some((s) => s.token === saved.token))
+				await write(() => repo.cleared(saved.id));
+		}
+		for (const attempt of open) {
+			if (!valid()) return false;
+			if (
+				attempt.token === live?.token ||
+				pending.some((s) => s.token === attempt.token)
+			)
+				continue;
+			if (status.state === "FDC_READY" || status.state === "FDC_CALLING") {
+				await write(() =>
+					repo.log("unresolved", id, "No matching controller transaction"),
+				);
+				await write(() => repo.abandon(attempt.id));
+				if (status.state === "FDC_CALLING") ctx.waitForIdle.add(id);
+			}
+		}
+		if (!valid()) return false;
+		next.hold = hold;
+		if (status.state === "FDC_CALLING" && !hold && !live) {
+			if (status.reservation) next.hold = "Reserved";
+			else if (ctx.waitForIdle.has(id))
+				next.hold = "Return nozzle before retry";
+			else if (!ctx.state.live.storageReady) next.hold = "Storage unavailable";
+			else next.hold = await authorise(ctx, next);
+		}
+		if (!valid()) return false;
+		if (next.hold && previous !== next.hold)
+			await write(() => repo.log("pump-hold", id, next.hold ?? ""));
+		return valid();
+	} finally {
+		if (valid()) Object.assign(pump, next);
 	}
-	if (!ctx.connected()) return;
-	Object.assign(pump, next);
-	if (next.hold && previous !== next.hold)
-		await write(() => repo.log("pump-hold", id, next.hold ?? ""));
 }

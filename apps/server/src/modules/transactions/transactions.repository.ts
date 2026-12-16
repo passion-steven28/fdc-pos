@@ -1,8 +1,9 @@
 import type { HistoryQuery, Page, Sale } from "@fdc-pos/contracts";
 import type { Database } from "@fdc-pos/db";
 import { activity, intent, sale } from "@fdc-pos/db/schema/station";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { daily } from "../reports/daily";
+import { observations } from "./observations";
 
 export type Intent = typeof intent.$inferSelect;
 type Authorisation = Pick<
@@ -39,6 +40,7 @@ export function createRepository(
 	const site = eq(intent.station, station);
 
 	return {
+		...observations(db, station),
 		async createIntent(data: Authorisation): Promise<Intent> {
 			const row = {
 				...data,
@@ -46,6 +48,8 @@ export function createRepository(
 				id: crypto.randomUUID(),
 				token: crypto.randomUUID(),
 				requestedAt: Date.now(),
+				observedAt: null,
+				estimated: null,
 				status: "open" as const,
 			};
 			await db.insert(intent).values(row);
@@ -155,9 +159,6 @@ export function createRepository(
 				.update(activity)
 				.set({ outcome })
 				.where(and(eq(activity.id, id), eq(activity.station, station)));
-		},
-		async probe() {
-			await db.run(sql`UPDATE station_activity SET outcome=outcome WHERE 0`);
 		},
 		activity({ limit, offset }: Page) {
 			return db

@@ -31,10 +31,19 @@ export async function authorise(ctx: StationContext, pump: Pump) {
 		await write(() => repo.abandon(attempt.id));
 		return "Call withdrawn or unavailable";
 	}
+	ctx.issued.set(pump.id, attempt.token);
 	await devices.authorise(pump.id, attempt.token);
 	const active = await devices.current(pump.id);
 	if (active?.token === attempt.token && active.nozzle === nozzle.number) {
 		ctx.waitForIdle.delete(pump.id);
+		pump.active = {
+			operationId: attempt.id,
+			nozzle: active.nozzle,
+			amountMinor: active.amountMinor,
+			volumeMl: active.volumeMl,
+			priceMilli: active.priceMilli,
+		};
+		pump.state = (await devices.state(pump.id)).state;
 		return null;
 	}
 	return "Authorisation unconfirmed";

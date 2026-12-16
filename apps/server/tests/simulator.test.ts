@@ -324,19 +324,19 @@ for (const fault of ["before", "after"] as const) {
 	simulator(
 		`storage loss ${fault} commit retains the controller copy`,
 		async () => {
-			const { repo, api, command, rows, pump, runtime, close } =
+			const { repo, api, command, rows, pump, runtime, close, settings } =
 				await fixture();
 			try {
 				await command("lift 1 2");
 				await until(() => !!pump()?.active, "authorisation");
 				await command("flow 1 1.000");
+				await command("alarm TP 2 3 High level");
+				await until(() => api.snapshot().alarms.length === 1, "active alarm");
 				const record = repo.record;
-				const probe = repo.probe;
+				let first: number | undefined;
 				repo.record = async (source, data) => {
+					first ??= data.observedAt;
 					if (fault === "after") await record(source, data);
-					throw new Error("Simulated disk failure");
-				};
-				repo.probe = async () => {
 					throw new Error("Simulated disk failure");
 				};
 				await command("down 1");
@@ -344,18 +344,33 @@ for (const fault of ["before", "after"] as const) {
 				expect((await rows()).length).toBe(fault === "after" ? 1 : 0);
 				expect(await command("status")).toContain("sales=['1']");
 				await command("lift 2 1");
-				await Bun.sleep(100);
+				await until(
+					() => pump("2")?.state === "FDC_CALLING",
+					"live call during outage",
+				);
+				await Bun.sleep(2200);
+				expect(api.snapshot().storageReady).toBe(false);
 				expect(await command("status")).toContain("FP 2: FDC_CALLING");
 				await command("down 2");
 				await runtime.stop();
 				repo.record = record;
-				repo.probe = probe;
-				runtime.start();
-				await until(
-					async () => !!(await rows())[0]?.cleared,
-					"persisted and cleared on restart",
-				);
-				expect(await rows()).toHaveLength(1);
+				const restarted = createStation(settings, repo);
+				restarted.start();
+				try {
+					await until(
+						() => restarted.api.snapshot().alarms[0]?.stale === true,
+						"restored stale alarm",
+					);
+					await until(
+						async () => !!(await rows())[0]?.cleared,
+						"persisted and cleared on restart",
+					);
+					expect(await rows()).toMatchObject([
+						{ estimated: false, observedAt: first },
+					]);
+				} finally {
+					await restarted.stop();
+				}
 				expect(await command("status")).not.toContain("sales=['1']");
 			} finally {
 				await close();

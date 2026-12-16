@@ -16,7 +16,25 @@ export function createStation(settings: Settings, repo: Repository) {
 	const { live } = state;
 	const pumps = new Lanes();
 	const storage = new Lanes();
-	const completed = new Map<string, number>();
+	const completed = new Map<
+		string,
+		{ observedAt: number; estimated: boolean }
+	>();
+	const versions = new Map<string, number>();
+	const version = (id: string) => versions.get(id) ?? 0;
+	let storageFailures = 0;
+	const observe: StationContext["observe"] = (token, timestamp) => {
+		const prior = completed.get(token);
+		if (prior) return prior;
+		const first = {
+			observedAt: timestamp ?? Date.now(),
+			estimated: timestamp === undefined,
+		};
+		if (completed.size >= 1024)
+			completed.delete(completed.keys().next().value ?? "");
+		completed.set(token, first);
+		return first;
+	};
 	const waitForIdle = new Set<string>();
 	let stopped = true;
 	let failures = 0;
@@ -37,6 +55,7 @@ export function createStation(settings: Settings, repo: Repository) {
 				return await work();
 			} catch (error) {
 				if (error instanceof SaleConflict) throw error;
+				storageFailures++;
 				if (live.storageReady) {
 					live.storageReady = false;
 					state.publish("connection");
@@ -62,7 +81,7 @@ export function createStation(settings: Settings, repo: Repository) {
 			dirty = false;
 			scanning = refresh(ctx)
 				.catch((error) => {
-					// A failed database probe should retry without cycling the session.
+					// A failed database write should retry without cycling the session.
 					if (ctx.connected() && !(error instanceof StationError)) disconnect();
 				})
 				.finally(() => {
@@ -80,6 +99,7 @@ export function createStation(settings: Settings, repo: Repository) {
 			recheckTanks = true;
 		}
 		if (gap) {
+			context?.issued.clear();
 			for (const alarm of live.alarms) alarm.stale = true;
 			log("message-gap", "controller", "Refreshing station");
 		}
@@ -88,16 +108,34 @@ export function createStation(settings: Settings, repo: Repository) {
 			log("exception", "controller", event.exception || "Unknown");
 		for (const item of event.devices) {
 			if (item.error) log("device-error", item.id, event.type);
+			if (
+				item.kind === "FP" &&
+				[
+					"FPStateChange",
+					"FuelSaleTrx",
+					"CurrentFuellingStatus",
+					"FuelPointCurrentFuellingStatus",
+				].includes(event.type)
+			)
+				versions.set(item.id, version(item.id) + 1);
 			if (event.type === "FuelSaleTrx") {
 				recheckTanks = true;
-				if (
-					item.token &&
-					item.state === "Payable" &&
-					Number.isFinite(event.timestamp) &&
-					!completed.has(item.token)
-				) {
-					if (completed.size >= 1024) completed.clear();
-					completed.set(item.token, event.timestamp);
+				if (item.token && context?.issued.get(item.id) === item.token) {
+					context.issued.delete(item.id);
+					const pump = live.pumps.find((p) => p.id === item.id);
+					if (pump?.active && item.state === "Payable") {
+						pump.active = null;
+						state.publish("pump");
+					}
+					const first = observe(
+						item.token,
+						item.state === "Payable" && Number.isFinite(event.timestamp)
+							? event.timestamp
+							: undefined,
+					);
+					void write(() =>
+						repo.observe(item.token, first.observedAt, first.estimated),
+					).catch(() => {});
 				}
 			}
 			if (event.type === "DeviceAlarm") {
@@ -106,12 +144,7 @@ export function createStation(settings: Settings, repo: Repository) {
 				live.alarms.push(
 					...item.alarms.map((a) => ({ ...a, device, stale: false })),
 				);
-				log(
-					"alarm",
-					device,
-					item.alarms.map((a) => `${a.number} ${a.text}`).join(", ") ||
-						"cleared",
-				);
+				void write(() => repo.alarms(device, item.alarms)).catch(() => {});
 				state.publish("alarm");
 			}
 			if (item.kind === "TP") recheckTanks = true;
@@ -128,20 +161,22 @@ export function createStation(settings: Settings, repo: Repository) {
 			else live.products = config.products;
 			state.publish("product");
 		}
-		if (!live.storageReady) {
-			await write(() => repo.probe());
-			live.storageReady = true;
-			state.publish("connection");
-		}
+		const recovering = !live.storageReady;
+		const generation = storageFailures;
+		const initialVersions = live.pumps.map((p) => version(p.id));
+		const unchanged = () =>
+			live.pumps.every((p, i) => version(p.id) === initialVersions[i]);
+		let complete = true;
 		await Promise.all(
 			live.pumps.map((pump) =>
 				pumps.run(pump.id, async () => {
 					if (!ctx.connected()) return;
 					const before = JSON.stringify(pump);
 					try {
-						await reconcile(ctx, pump);
+						if (!(await reconcile(ctx, pump))) complete = false;
 					} catch (error) {
 						if (!ctx.connected()) return;
+						complete = false;
 						pump.hold =
 							error instanceof StationError
 								? error.message
@@ -175,6 +210,20 @@ export function createStation(settings: Settings, repo: Repository) {
 			);
 			lastTanks = Date.now();
 			state.publish("tank");
+		}
+		if (
+			ctx.connected() &&
+			recovering &&
+			complete &&
+			unchanged() &&
+			generation === storageFailures
+		) {
+			await write(() => repo.log("storage", "station", "Recovery complete"));
+			if (ctx.connected() && unchanged() && generation === storageFailures) {
+				live.storageReady = true;
+				state.publish("connection");
+				schedule();
+			}
 		}
 		if (ctx.connected() && live.connection === "syncing") {
 			live.connection = "online";
@@ -222,7 +271,9 @@ export function createStation(settings: Settings, repo: Repository) {
 				devices: new Devices(connection),
 				state,
 				repo,
-				completed,
+				issued: new Map(),
+				version,
+				observe,
 				waitForIdle,
 				sender: settings.sender,
 				write,
@@ -268,7 +319,13 @@ export function createStation(settings: Settings, repo: Repository) {
 		start() {
 			if (!stopped) return;
 			stopped = false;
-			void connect();
+			void write(() => repo.lastAlarms())
+				.then((alarms) => {
+					live.alarms = alarms.map((a) => ({ ...a, stale: true }));
+					state.publish("alarm");
+				})
+				.catch(() => {})
+				.finally(connect);
 		},
 		async stop() {
 			stopped = true;

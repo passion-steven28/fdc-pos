@@ -21,6 +21,10 @@ export class StationState {
 	};
 	snapshot = () => structuredClone(this.live);
 	publish(type: StationEvent["type"], sale?: Sale) {
+		if (sale) {
+			const pump = this.live.pumps.find((p) => p.id === sale.pumpId);
+			if (pump?.active?.operationId === sale.id) pump.active = null;
+		}
 		this.live.revision++;
 		if (!this.listeners.size) return;
 		const event: StationEvent = {
@@ -64,6 +68,7 @@ export class StationState {
 	}
 	offline() {
 		this.live.connection = "offline";
+		this.live.storageReady = false;
 		for (const pump of this.live.pumps) {
 			pump.hold = "Controller offline";
 			pump.active = null;

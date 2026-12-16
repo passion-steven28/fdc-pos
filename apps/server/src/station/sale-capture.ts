@@ -8,7 +8,10 @@ export async function capture(
 	sale: ControllerSale,
 ) {
 	const { devices, repo, sender, write } = ctx;
-	const source = sale.token ? await repo.find(sale.token) : undefined;
+	const observation = ctx.observe(sale.token);
+	const source = sale.token
+		? await write(() => repo.find(sale.token))
+		: undefined;
 	if (
 		!source ||
 		source.pumpId !== pumpId ||
@@ -18,6 +21,10 @@ export async function capture(
 		sale.author !== sender
 	)
 		return "Unrecognised sale";
+	const observedAt = source.observedAt ?? observation.observedAt;
+	const estimated = source.estimated ?? observation.estimated;
+	if (source.status === "open" && source.observedAt === null)
+		await write(() => repo.observe(source.token, observedAt, estimated));
 	if (sale.state === "Payable") {
 		await devices.saleCommand(pumpId, sale.sequence, "LockFuelSaleTrx");
 	}
@@ -34,7 +41,6 @@ export async function capture(
 		locked.priceMilli !== sale.priceMilli
 	)
 		return "Sale changed under lock";
-	const timestamp = ctx.completed.get(sale.token);
 	const { sequence, priceMilli, volumeMl, amountMinor } = locked;
 	try {
 		const record = await write(() =>
@@ -43,11 +49,10 @@ export async function capture(
 				priceMilli,
 				volumeMl,
 				amountMinor,
-				observedAt: timestamp ?? Date.now(),
-				estimated: timestamp === undefined,
+				observedAt,
+				estimated,
 			}),
 		);
-		ctx.completed.delete(sale.token);
 		if (source.status === "open") ctx.state.publish("sale", record);
 		if (!ctx.connected()) return "Clearance pending";
 		await devices.saleCommand(pumpId, sequence, "ClearFuelSaleTrx");
