@@ -51,16 +51,19 @@ const api: ManagerApi = {
 test("manager access, origin, validated input and stale commands", async () => {
 	let reads = 0;
 	let active = true;
+	let stalled = false;
+	let expiresAt = new Date(Date.now() + 60000);
 	const auth = {
 		handler: () => new Response("login"),
 		api: {
 			async getSession({ headers }: { headers: Headers }) {
 				reads++;
+				if (stalled) return new Promise<never>(() => {});
 				const id = headers.get("authorization");
 				return active && id
 					? {
 							user: { id },
-							session: { expiresAt: new Date(Date.now() + 60000) },
+							session: { expiresAt },
 						}
 					: null;
 			},
@@ -116,22 +119,47 @@ test("manager access, origin, validated input and stale commands", async () => {
 		expect(errorSchema.parse(await response.json()).code).toBe("STALE");
 		expect(await (await post(body)).json()).toEqual({ outcome: "confirmed" });
 
-		for (let i = 0; i < 2; i++) {
+		for (const reason of ["revoked", "expired", "stalled"]) {
 			active = true;
-			const stream = await fetch(`${base}events`, { headers });
+			expiresAt = new Date(Date.now() + (reason === "expired" ? 150 : 60000));
+			const initialReads = reads;
+			const stream = await fetch(`${base}events`, {
+				headers,
+				signal: AbortSignal.timeout(2500),
+			});
 			if (!stream.body) throw new Error("Missing SSE stream");
 			const reader = stream.body.getReader();
+			const decoder = new TextDecoder();
+			let buffer = "";
 			const readEvent = async () => {
-				const frame = new TextDecoder().decode((await reader.read()).value);
-				return eventSchema.parse(JSON.parse(frame.slice(5)));
+				while (true) {
+					const boundary = buffer.indexOf("\n\n");
+					if (boundary >= 0) {
+						const frame = buffer.slice(0, boundary);
+						buffer = buffer.slice(boundary + 2);
+						if (frame.startsWith(":")) continue;
+						return eventSchema.parse(JSON.parse(frame.slice(5)));
+					}
+					const { value, done } = await reader.read();
+					if (done) {
+						expect(buffer).toBe("");
+						return null;
+					}
+					buffer += decoder.decode(value, { stream: true });
+				}
 			};
-			expect((await readEvent()).type).toBe("snapshot");
-			for (const send of listeners)
-				send({ type: "pump", version: 1, snapshot: api.snapshot() });
-			expect((await readEvent()).type).toBe("pump");
-			active = false;
-			expect((await reader.read()).done).toBe(true);
+			expect((await readEvent())?.type).toBe("snapshot");
+			if (reason !== "expired") {
+				for (const send of listeners)
+					send({ type: "pump", version: 1, snapshot: api.snapshot() });
+				expect((await readEvent())?.type).toBe("pump");
+			}
+			active = reason !== "revoked";
+			stalled = reason === "stalled";
+			expect(await readEvent()).toBeNull();
 			expect(listeners.size).toBe(0);
+			if (reason === "expired") expect(reads).toBe(initialReads + 1);
+			else expect(reads).toBeGreaterThan(initialReads + 1);
 		}
 	} finally {
 		server.closeAllConnections();

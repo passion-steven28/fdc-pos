@@ -49,7 +49,10 @@ export function streamEvents(
 		);
 		timer = setTimeout(async () => {
 			try {
+				// Fail closed if revalidation takes longer than one interval or five seconds.
+				timer = setTimeout(() => close(), Math.min(checkMs, 5000));
 				const until = await check();
+				clearTimeout(timer);
 				if (closed) return;
 				if (until <= Date.now()) return close();
 				clearTimeout(expiry);
