@@ -6,14 +6,16 @@ import { Frames, frame } from "../src/transport";
 test("split and coalesced frames", () => {
 	const parser = new Frames();
 	const first = frame("<a/>");
-	expect(parser.push(first.subarray(0, 3))).toEqual([]);
-	const frames = parser.push(Buffer.concat([first.subarray(3), frame("<b/>")]));
+	expect([...parser.push(first.subarray(0, 3))]).toEqual([]);
+	const frames = [
+		...parser.push(Buffer.concat([first.subarray(3), frame("<b/>")])),
+	];
 	expect(frames.length).toBe(2);
 	expect(frames).toEqual(["<a/>", "<b/>"]);
 });
 test("reject invalid headers and XML", () => {
 	for (const hex of ["000000000000", "001000010000", "000000010001"])
-		expect(() => new Frames().push(Buffer.from(hex, "hex"))).toThrow();
+		expect(() => [...new Frames().push(Buffer.from(hex, "hex"))]).toThrow();
 	for (const xml of ["<!DOCTYPE a><a/>", "<a></b>", "<a>"])
 		expect(() => decode(xml)).toThrow();
 });
@@ -25,6 +27,7 @@ async function fixture(
 		events: XmlNode[],
 		disconnected: Promise<Error>,
 	) => Promise<void>,
+	logOnCode = "ERRCD_OK",
 ) {
 	const parser = new Frames();
 	const packets: Buffer[] = [];
@@ -54,10 +57,11 @@ async function fixture(
 						socket.end();
 						continue;
 					}
-					if (op === "Hang") continue;
+					if (op === "Ready")
+						socket.write(frame('<FDCMessage MessageType="FDCReady"/>'));
 					const reply = (id: unknown, result: string) =>
 						frame(
-							`<ServiceResponse RequestType="${op}" RequestID="${id}" OverallResult="${result}"><FDCdata><N>001</N><N>2.00</N></FDCdata></ServiceResponse>`,
+							`<ServiceResponse RequestType="${op}" RequestID="${id}" OverallResult="${result}"><FDCdata>${op === "LogOn" ? `<ErrorCode>${logOnCode}</ErrorCode>` : ""}<N>001</N><N>2.00</N></FDCdata></ServiceResponse>`,
 						);
 					if (op === "Read") {
 						socket.write(frame('<FDCMessage MessageType="Event"/>'));
@@ -82,6 +86,11 @@ async function fixture(
 		onDisconnect: disconnected.resolve,
 	});
 	try {
+		if (logOnCode !== "ERRCD_OK") {
+			const error = await client.connect().catch((e) => e);
+			expect(error?.message).toContain(logOnCode);
+			return;
+		}
 		await client.connect();
 		await run(client, events, disconnected.promise);
 		if (requests.some((xml) => xml.includes('RequestType="Read"'))) {
@@ -120,6 +129,23 @@ test("disconnect rejects pending work", () =>
 		);
 	}));
 test("three missed heartbeats disconnect", () =>
-	fixture(async (_, __, lost) => {
+	fixture(async (client, events, lost) => {
+		await Bun.sleep(125);
+		const start = performance.now();
+		await client.request("Ready");
+		expect(events[0]?.["@_MessageType"]).toBe("FDCReady");
+		await Bun.sleep(175);
+		await client.request("Probe");
 		expect((await lost).message).toMatch(/heartbeat/i);
+		expect(performance.now() - start).toBeGreaterThanOrEqual(230);
 	}));
+test("rejects LogOn device errors even on overall success", () =>
+	fixture(async () => {}, "ERRCD_DENIED"));
+test("delivers valid frame before invalid header", () => {
+	const received: string[] = [];
+	const chunk = Buffer.concat([frame("<a/>"), Buffer.alloc(6)]);
+	expect(() => {
+		for (const xml of new Frames().push(chunk)) received.push(xml);
+	}).toThrow();
+	expect(received).toEqual(["<a/>"]);
+});

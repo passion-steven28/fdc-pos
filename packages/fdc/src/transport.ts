@@ -16,9 +16,9 @@ export class Frames {
 	private buffer = Buffer.alloc(HEADER);
 	private offset = 0;
 	private readonly decoder = new TextDecoder("utf-8", { fatal: true });
-	push(chunk: Buffer) {
+	*push(chunk: Buffer) {
 		let data = chunk;
-		const messages: string[] = [];
+
 		while (data.length) {
 			const n = data.copy(this.buffer, this.offset);
 			this.offset += n;
@@ -31,11 +31,11 @@ export class Frames {
 					throw new Error("Unsupported FDC algorithm");
 				this.buffer = Buffer.alloc(HEADER + size);
 			} else {
-				messages.push(this.decoder.decode(this.buffer.subarray(HEADER)));
+				const xml = this.decoder.decode(this.buffer.subarray(HEADER));
 				this.buffer = Buffer.alloc(HEADER);
 				this.offset = 0;
+				yield xml;
 			}
 		}
-		return messages;
 	}
 }

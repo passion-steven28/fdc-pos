@@ -74,7 +74,10 @@ export class FdcClient {
 				throw new Error("Session closed");
 			}
 			this.tcp = tcp;
-			await this.request("LogOn", { InterfaceVersion: "1.0" });
+			const logOn = await this.request("LogOn", { InterfaceVersion: "1.0" });
+			const code = (logOn.FDCdata as XmlNode | undefined)?.ErrorCode;
+			if (code !== "ERRCD_OK")
+				throw new Error(`LogOn: ${code ?? "missing ErrorCode"}`);
 			if (this.stopped) throw new Error("Session closed");
 			const beat = Buffer.from("7f00000100001c010301", "hex");
 			beat.writeUInt16BE(tcp.localPort, 4);
