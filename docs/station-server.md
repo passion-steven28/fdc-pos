@@ -19,6 +19,7 @@ Open [the forecourt snapshot](http://localhost:3000/api/forecourt) with the same
 | Server setting | Default | Purpose |
 | --- | --- | --- |
 | `FDC_STATION_ID` | `simulator` | Stable history and authorisation namespace |
+| `FDC_HTTP_PORT` | 3000 | Local API port. If busy, choose a free port and update `BETTER_AUTH_URL` and `VITE_SERVER_URL` to match. |
 | `FDC_SENDER`, `FDC_WORKSTATION` | `StationPOS`, `POS01` | Controller identity. Reusing it disconnects the previous client. |
 | `FDC_PORT`, `FDC_UDP_PORT` | 3487, 3486 | Simulator ports on 127.0.0.1 |
 | `FDC_INTERVAL_MS` | 10000 | Heartbeat interval in milliseconds. Match the simulator interval. |

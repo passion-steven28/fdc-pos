@@ -1,4 +1,5 @@
 import { initLogger } from "evlog";
+import { z } from "zod";
 import { createApp } from "./app";
 import { ENV } from "./env.server";
 import { auth, db, station } from "./services";
@@ -15,9 +16,10 @@ const app = createApp({
 		.filter(Boolean),
 });
 
-const server = app.listen(3000, "127.0.0.1", () => {
+const port = z.coerce.number().int().min(1).max(65535).parse(ENV.FDC_HTTP_PORT);
+const server = app.listen(port, "127.0.0.1", () => {
 	station.start();
-	console.log("Station API listening at http://127.0.0.1:3000");
+	console.log(`Station API listening at http://127.0.0.1:${port}`);
 });
 
 async function shutdown() {

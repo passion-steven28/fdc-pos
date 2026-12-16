@@ -11,6 +11,40 @@ test("exact scale preserves controller hundredths and thousandths", () => {
 	expect(() => scaled("1e2", 3)).toThrow();
 });
 
+test("first sale observation and last alarm list survive a new repository", async () => {
+	const db = createDb({ DATABASE_URL: "file::memory:" });
+	await migrate(db);
+	try {
+		const repo = createRepository(db, "test", "UTC");
+		const source = await repo.createIntent({
+			pumpId: "1",
+			pumpNo: "1",
+			nozzle: "1",
+			productId: "1000",
+			product: "Petrol",
+			mode: "1",
+			currency: "EUR",
+		});
+		const date = Date.UTC(2026, 11, 15, 23, 59, 59);
+		await repo.observe(source.token, date, true);
+		await repo.alarms("TP-1", [{ number: "2", text: "High level" }]);
+		const again = createRepository(db, "test", "UTC");
+		await again.observe(source.token, date + 5000, false);
+		expect(await again.find(source.token)).toMatchObject({
+			observedAt: date,
+			estimated: true,
+		});
+		expect(await again.lastAlarms()).toEqual([
+			{ device: "TP-1", number: "2", text: "High level", stale: true },
+		]);
+		expect(await createRepository(db, "other", "UTC").lastAlarms()).toEqual([]);
+		await again.alarms("TP-1", []);
+		expect(await repo.lastAlarms()).toEqual([]);
+	} finally {
+		db.$client.close();
+	}
+});
+
 test("replay, sequence reuse and station midnight", async () => {
 	const db = createDb({ DATABASE_URL: "file::memory:" });
 	await migrate(db);

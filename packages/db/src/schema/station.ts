@@ -1,6 +1,7 @@
 import {
 	index,
 	integer,
+	primaryKey,
 	sqliteTable,
 	text,
 	uniqueIndex,
@@ -20,6 +21,8 @@ export const intent = sqliteTable(
 		mode: text().notNull(),
 		currency: text().notNull(),
 		requestedAt: integer().notNull(),
+		observedAt: integer(),
+		estimated: integer({ mode: "boolean" }),
 		status: text({ enum: ["open", "recorded", "abandoned"] })
 			.notNull()
 			.default("open"),
@@ -64,4 +67,15 @@ export const activity = sqliteTable(
 		outcome: text().notNull(),
 	},
 	(t) => [index("activity_time").on(t.station, t.time)],
+);
+
+export const alarm = sqliteTable(
+	"station_alarm",
+	{
+		station: text().notNull(),
+		device: text().notNull(),
+		number: text().notNull(),
+		message: text().notNull(),
+	},
+	(t) => [primaryKey({ columns: [t.station, t.device, t.number] })],
 );
