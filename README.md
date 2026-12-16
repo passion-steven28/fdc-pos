@@ -1,6 +1,6 @@
 # fdc-pos
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines React, React Router, Express, and more.
+The local station server records simulated fuel sales without requiring a browser, shift or payment setup. The manager API exposes pump status, tank readings, alarms, history and reports. The web app currently provides sign-in and the starter dashboard. See the [station design](docs/superpowers/specs/2026-12-16-fdc-pos-design.md) and the [backend guide](docs/station-server.md).
 
 ## Features
 
@@ -32,10 +32,10 @@ This project uses SQLite with Drizzle ORM.
 
 2. Update your `.env` file in the `apps/server` directory with the appropriate connection details if needed.
 
-3. Apply the schema to your database:
+3. Apply the versioned migrations to your development database.
 
 ```bash
-pnpm run db:push
+pnpm run db:migrate
 ```
 
 Then, run the development server:

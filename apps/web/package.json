@@ -10,6 +10,7 @@
     "env:generate": "varlock codegen"
   },
   "dependencies": {
+    "@fdc-pos/contracts": "workspace:*",
     "@fdc-pos/ui": "workspace:*",
     "@react-router/fs-routes": "^8.5.1",
     "@react-router/node": "^8.5.1",

@@ -1,21 +1,14 @@
-﻿import { randomUUID } from "node:crypto";
 import type { createAuth } from "@fdc-pos/auth";
-import {
-	actionSchema,
-	commandSchema,
-	historySchema,
-	paginationSchema,
-	reportSchema,
-	settingsSchema,
-} from "@fdc-pos/contracts";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import cors from "cors";
-import { evlog, useLogger } from "evlog/express";
+import { evlog } from "evlog/express";
 import { createFsDrain } from "evlog/fs";
-import express, { type ErrorRequestHandler } from "express";
-import { ZodError } from "zod";
+import express from "express";
+import { errors } from "./middleware/errors";
+import { requireManager } from "./middleware/manager";
+import { registerForecourtRoutes } from "./modules/forecourt/routes";
 import { streamEvents } from "./realtime/events";
-import { type ManagerApi, StationError } from "./station/api";
+import type { ManagerApi } from "./station/api";
 
 type Options = {
 	api: ManagerApi;
@@ -23,27 +16,6 @@ type Options = {
 	origin: string;
 	managerIds: string[];
 	sessionCheckMs?: number;
-};
-
-const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-	if (res.headersSent) return void res.destroy();
-	const requestId = randomUUID();
-	useLogger().set({ requestId });
-	const invalid =
-		error instanceof ZodError ||
-		error instanceof URIError ||
-		(error?.status >= 400 && error?.status < 500);
-	const failure =
-		error instanceof StationError
-			? error
-			: invalid
-				? new StationError(400, "INVALID_INPUT", "Invalid request")
-				: new StationError(503, "UNAVAILABLE", "Station unavailable");
-	res.status(failure.status).json({
-		code: failure.code,
-		message: failure.message,
-		requestId,
-	});
 };
 
 export function createApp({
@@ -72,50 +44,8 @@ export function createApp({
 	app.get("/", (_req, res) => res.send("OK"));
 
 	const station = express.Router();
-	station.use(async (req, res, next) => {
-		res.set("Cache-Control", "private, no-store");
-		const headers = fromNodeHeaders(req.headers);
-		const session = await auth.api.getSession({ headers });
-		if (!session || session.session.expiresAt.getTime() <= Date.now())
-			throw new StationError(401, "UNAUTHORIZED", "Sign in required");
-		const actor = session.user.id;
-		useLogger().set({ user: { id: actor } });
-		if (!managerIds.includes(actor))
-			throw new StationError(403, "FORBIDDEN", "Manager access required");
-		if (req.method === "POST" && req.get("Origin") !== origin)
-			throw new StationError(403, "ORIGIN", "Invalid request origin");
-		res.locals.actor = actor;
-		res.locals.expiresAt = session.session.expiresAt.getTime();
-		next();
-	});
-
-	station.get("/forecourt", (_req, res) => res.json(api.snapshot()));
-	station.get("/settings", (_req, res) =>
-		res.json(settingsSchema.parse(api.settings)),
-	);
-	station.get("/transactions", async (req, res) =>
-		res.json(await api.history(historySchema.parse(req.query))),
-	);
-	station.get("/activity", async (req, res) =>
-		res.json(await api.activity(paginationSchema.parse(req.query))),
-	);
-	station.get("/reports/daily", async (req, res) =>
-		res.json(await api.daily(reportSchema.parse(req.query).day)),
-	);
-	station.post(
-		"/pumps/:id/:action",
-		express.json({ limit: "4kb" }),
-		async (req, res) => {
-			const { operationId } = commandSchema.parse(req.body);
-			await api.command(
-				req.params.id,
-				actionSchema.parse(req.params.action),
-				operationId,
-				res.locals.actor,
-			);
-			res.json({ outcome: "confirmed" });
-		},
-	);
+	station.use(requireManager(auth, managerIds, origin));
+	registerForecourtRoutes(station, api);
 	station.head("/events", (_req, res) => res.sendStatus(200));
 	station.get("/events", (req, res) => {
 		const headers = fromNodeHeaders(req.headers);
