@@ -26,29 +26,24 @@ export function observations(db: Database, station: string) {
 					.delete(alarm)
 					.where(and(eq(alarm.station, station), eq(alarm.device, device)));
 				if (alarms.length)
-					await tx
-						.insert(alarm)
-						.values(
-							alarms.map(({ number, text }) => ({
-								station,
-								device,
-								number,
-								message: text,
-							})),
-						);
-				await tx
-					.insert(activity)
-					.values({
-						id: crypto.randomUUID(),
-						station,
-						time: Date.now(),
-						actor: "system",
-						action: "alarm",
-						target: device,
-						outcome:
-							alarms.map((a) => `${a.number} ${a.text}`).join(", ") ||
-							"cleared",
-					});
+					await tx.insert(alarm).values(
+						alarms.map(({ number, text }) => ({
+							station,
+							device,
+							number,
+							message: text,
+						})),
+					);
+				await tx.insert(activity).values({
+					id: crypto.randomUUID(),
+					station,
+					time: Date.now(),
+					actor: "system",
+					action: "alarm",
+					target: device,
+					outcome:
+						alarms.map((a) => `${a.number} ${a.text}`).join(", ") || "cleared",
+				});
 			});
 		},
 		async lastAlarms() {
