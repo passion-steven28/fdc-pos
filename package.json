@@ -1,0 +1,37 @@
+{
+  "name": "fdc-pos",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "check-types": "turbo run check-types",
+    "dev:web": "turbo run dev -F web --",
+    "dev:server": "turbo run dev -F server --",
+    "db:push": "turbo run db:push -F @fdc-pos/db --",
+    "db:studio": "turbo run db:studio -F @fdc-pos/db --",
+    "db:generate": "turbo run db:generate -F @fdc-pos/db --",
+    "db:migrate": "turbo run db:migrate -F @fdc-pos/db --",
+    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "auth:generate": "cd apps/server && pnpm run auth:generate",
+    "check": "biome check --write ."
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@fdc-pos/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "lefthook": "^2.3.2",
+    "turbo": "^2.11.14",
+    "typescript": "catalog:",
+    "varlock": "catalog:"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

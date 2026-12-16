@@ -1,0 +1,22 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+  lefthook: true
+catalog:
+  zod: ^4.6.7
+  typescript: ^6.0.3
+  "@types/bun": ^1.4.4
+  varlock: 1.25.0
+  libsql: 0.5.29
+  better-auth: 1.7.30
+  lucide-react: ^1.89.0
+  next-themes: ^0.4.6
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  sonner: ^2.0.8
+  "@types/react": ^19.3.0
+  "@types/react-dom": ^19.3.0
+  tailwindcss: ^4.3.5
+  drizzle-orm: 1.0.0-rc.6

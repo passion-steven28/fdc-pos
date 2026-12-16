@@ -1,0 +1,3 @@
+{
+  "extends": "@fdc-pos/config/tsconfig.base.json"
+}
